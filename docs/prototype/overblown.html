@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#03141c">
+<title>Overblown</title>
+<style>
+  :root{
+    --ink:#03141c; --deep:#0a2733; --foam:#dceef2; --foam-dim:rgba(220,238,242,.55);
+    --amber:#ffb648; --orchid:#ff5f9e; --glacial:#46e8d6;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+  body{
+    background:var(--ink);color:var(--foam);
+    font-family:ui-rounded,"SF Pro Rounded",system-ui,-apple-system,"Segoe UI",sans-serif;
+    touch-action:none;user-select:none;-webkit-user-select:none;
+  }
+  #stage{position:fixed;inset:0;display:block}
+  .hud{position:fixed;z-index:5;pointer-events:none;
+    padding:max(14px,env(safe-area-inset-top)) 18px 0}
+  .hud .label{font-size:10px;letter-spacing:.22em;text-transform:uppercase;color:var(--foam-dim)}
+  .hud .value{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1.1}
+  #hud-score{left:0;top:0}
+  #hud-time{right:0;top:0;text-align:right}
+  .overlay{
+    position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;text-align:center;
+    background:radial-gradient(120% 90% at 50% 60%, rgba(10,39,51,.62), rgba(3,20,28,.9));
+    backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+    padding:32px;transition:opacity .35s ease;
+  }
+  .overlay.hidden{opacity:0;pointer-events:none}
+  h1{
+    font-size:clamp(44px,13vw,84px);font-weight:800;letter-spacing:-.03em;
+    background:linear-gradient(115deg,var(--glacial),var(--amber) 55%,var(--orchid));
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    margin-bottom:6px;
+  }
+  .tag{font-size:13px;letter-spacing:.28em;text-transform:uppercase;color:var(--foam-dim);margin-bottom:34px}
+  .rules{display:flex;flex-direction:column;gap:14px;max-width:300px;margin-bottom:38px}
+  .rule{display:flex;align-items:center;gap:14px;font-size:15px;text-align:left;line-height:1.35}
+  .rule .dot{flex:0 0 12px;height:12px;border-radius:50%}
+  .cta{
+    pointer-events:auto;border:0;cursor:pointer;color:var(--ink);
+    font:inherit;font-weight:800;font-size:17px;letter-spacing:.02em;
+    padding:16px 40px;border-radius:999px;
+    background:linear-gradient(115deg,var(--glacial),#8ff2e6);
+    box-shadow:0 0 0 6px rgba(70,232,214,.14),0 8px 30px rgba(70,232,214,.25);
+    animation:breathe 2.6s ease-in-out infinite;
+  }
+  .cta:focus-visible{outline:3px solid var(--foam);outline-offset:3px}
+  @keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}
+  @media (prefers-reduced-motion:reduce){.cta{animation:none}}
+  .final{font-size:12px;letter-spacing:.22em;text-transform:uppercase;color:var(--foam-dim)}
+  .final-score{font-size:clamp(56px,18vw,110px);font-weight:800;font-variant-numeric:tabular-nums;line-height:1;margin:6px 0 10px}
+  .best{font-size:14px;color:var(--foam-dim);margin-bottom:36px}
+  .best b{color:var(--amber);font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div class="hud" id="hud-score"><div class="label">Score</div><div class="value" id="score">0</div></div>
+<div class="hud" id="hud-time"><div class="label">Time</div><div class="value" id="time">90</div></div>
+
+<div class="overlay" id="title">
+  <h1>Overblown</h1>
+  <div class="tag">Push your luck</div>
+  <div class="rules">
+    <div class="rule"><span class="dot" style="background:var(--glacial)"></span>Hold anywhere — your bubble takes the color of the nearest bubble and grows</div>
+    <div class="rule"><span class="dot" style="background:var(--amber)"></span>Absorb matching colors to build your combo. Drag to hunt them</div>
+    <div class="rule"><span class="dot" style="background:var(--orchid)"></span>Wrong color or too big — it bursts, combo gone. Release to bank: the closer to bursting, the bigger the bonus</div>
+  </div>
+  <button class="cta" id="start">Hold to play</button>
+</div>
+
+<div class="overlay hidden" id="over">
+  <div class="final">Banked</div>
+  <div class="final-score" id="final-score">0</div>
+  <div class="best">Best <b id="best">0</b> · today's board is the same for everyone</div>
+  <button class="cta" id="again">Play again</button>
+</div>
+
+<script>
+'use strict';
+/* ============ helpers ============ */
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const lerp=(a,b,t)=>a+(b-a)*t;
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function daySeed(){const d=new Date();return d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate()}
+
+/* ============ constants ============ */
+const COLORS=['#46e8d6','#ffb648','#ff5f9e'];
+const RUN_TIME=90, DT=1/60;
+const REDUCED=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ============ canvas ============ */
+const cv=document.getElementById('stage'),cx=cv.getContext('2d');
+let W=0,H=0,DPR=1;
+function resize(){
+  DPR=Math.min(devicePixelRatio||1,2);
+  W=innerWidth;H=innerHeight;
+  cv.width=W*DPR;cv.height=H*DPR;
+  cv.style.width=W+'px';cv.style.height=H+'px';
+  cx.setTransform(DPR,0,0,DPR,0,0);
+}
+addEventListener('resize',resize);resize();
+
+/* ============ audio ============ */
+let AC=null,inflOsc=null,inflGain=null;
+function audioInit(){
+  if(AC)return;
+  try{
+    AC=new (window.AudioContext||window.webkitAudioContext)();
+    inflOsc=AC.createOscillator();inflGain=AC.createGain();
+    const lp=AC.createBiquadFilter();lp.type='lowpass';lp.frequency.value=900;
+    inflOsc.type='triangle';inflOsc.frequency.value=70;
+    inflGain.gain.value=0;
+    inflOsc.connect(lp).connect(inflGain).connect(AC.destination);
+    inflOsc.start();
+  }catch(e){AC=null}
+}
+function blip(freq,dur=0.09,vol=0.16,type='sine'){
+  if(!AC)return;
+  const o=AC.createOscillator(),g=AC.createGain(),t=AC.currentTime;
+  o.type=type;o.frequency.setValueAtTime(freq,t);
+  o.frequency.exponentialRampToValueAtTime(freq*1.5,t+dur);
+  g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(0.001,t+dur);
+  o.connect(g).connect(AC.destination);o.start(t);o.stop(t+dur);
+}
+function popSound(big){
+  if(!AC)return;
+  const t=AC.currentTime,len=big?0.28:0.12;
+  const buf=AC.createBuffer(1,AC.sampleRate*len,AC.sampleRate);
+  const d=buf.getChannelData(0);
+  for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/d.length,2);
+  const s=AC.createBufferSource(),g=AC.createGain(),f=AC.createBiquadFilter();
+  f.type='lowpass';f.frequency.value=big?1400:3200;
+  s.buffer=buf;g.gain.value=big?0.5:0.3;
+  s.connect(f).connect(g).connect(AC.destination);s.start(t);
+}
+function vibrate(p){try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}}
+
+/* ============ state ============ */
+let phase='title';         // title | play | over
+let rng=Math.random;
+let bubbles=[],particles=[];
+let score=0,timeLeft=RUN_TIME,elapsed=0,spawnT=0;
+let shake=0,flash=0;
+const P={active:false,x:0,y:0,tx:0,ty:0,r:0,color:0,combo:0,pending:0,hold:0,grace:0,pulseT:0};
+const hudScore=document.getElementById('score'),hudTime=document.getElementById('time');
+const elTitle=document.getElementById('title'),elOver=document.getElementById('over');
+
+const maxR=()=>Math.min(W,H)*0.27;
+
+function spawnBubble(initial){
+  const r=lerp(11,22,rng());
+  bubbles.push({
+    x:rng()*W, y:initial?rng()*H:H+r+10,
+    r, color:(rng()*3)|0,
+    vy:-lerp(14,30,rng()), sway:lerp(8,20,rng()),
+    ph:rng()*Math.PI*2, sp:lerp(0.5,1.2,rng()), dead:false
+  });
+}
+function burst(x,y,r,color,big){
+  const n=big?26:12;
+  for(let i=0;i<n;i++){
+    const a=rng()*Math.PI*2,s=lerp(40,big?260:140,rng());
+    particles.push({x:x+Math.cos(a)*r*0.6,y:y+Math.sin(a)*r*0.6,
+      vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:lerp(0.3,0.7,rng()),t:0,color});
+  }
+}
+function reset(){
+  rng=mulberry32(daySeed());
+  bubbles=[];particles=[];
+  for(let i=0;i<14;i++)spawnBubble(true);
+  score=0;timeLeft=RUN_TIME;elapsed=0;spawnT=0;shake=0;flash=0;
+  P.active=false;P.pending=0;P.combo=0;
+  hudScore.textContent='0';hudTime.textContent=RUN_TIME;
+}
+
+/* ============ input ============ */
+function press(x,y){
+  if(phase!=='play'||P.active)return;
+  let best=-1,bd=1e9;
+  for(let i=0;i<bubbles.length;i++){
+    const b=bubbles[i],d=(b.x-x)**2+(b.y-y)**2;
+    if(d<bd){bd=d;best=i}
+  }
+  P.active=true;P.x=P.tx=x;P.y=P.ty=y;P.r=10;
+  P.color=best>=0?bubbles[best].color:(rng()*3)|0;
+  P.combo=0;P.pending=0;P.hold=0;P.grace=0.18;P.pulseT=0;
+  if(AC&&inflGain)inflGain.gain.setTargetAtTime(0.08,AC.currentTime,0.05);
+}
+function release(){
+  if(!P.active)return;
+  if(P.pending>0){
+    const closeness=clamp((P.r/maxR()-0.55)/0.45,0,1);   // 1x → 3x near the limit
+    const mult=1+2*closeness;
+    const banked=Math.round(P.pending*mult);
+    score+=banked;
+    hudScore.textContent=score;
+    blip(300+closeness*500,0.18,0.22,'triangle');
+    if(closeness>0.75)vibrate([20,40,20]);
+  }
+  endHold(false);
+}
+function endHold(popped){
+  P.active=false;
+  if(AC&&inflGain)inflGain.gain.setTargetAtTime(0,AC.currentTime,0.04);
+  if(popped){burst(P.x,P.y,P.r,P.color,true);popSound(true);vibrate(90);shake=Math.min(1,P.r/maxR());flash=0.6}
+}
+cv.addEventListener('pointerdown',e=>{e.preventDefault();audioInit();press(e.clientX,e.clientY)});
+cv.addEventListener('pointermove',e=>{if(P.active){P.tx=e.clientX;P.ty=e.clientY}});
+addEventListener('pointerup',release);
+addEventListener('pointercancel',release);
+addEventListener('blur',release);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)release()});
+
+/* ============ sim ============ */
+function update(dt){
+  elapsed+=dt;
+  if(phase==='play'){
+    timeLeft-=dt;
+    if(timeLeft<=0){timeLeft=0;endRun();return}
+    hudTime.textContent=Math.ceil(timeLeft);
+    // spawning — density ramps up over the run
+    spawnT-=dt;
+    if(spawnT<=0){
+      spawnBubble(false);
+      spawnT=lerp(1.0,0.34,clamp(elapsed/RUN_TIME,0,1));
+    }
+  }
+  // ambient bubbles
+  for(const b of bubbles){
+    b.ph+=dt*b.sp;
+    b.y+=b.vy*dt;
+    b.x+=Math.sin(b.ph)*b.sway*dt;
+    if(b.y<-b.r-14)b.dead=true;
+  }
+  // player bubble
+  if(P.active){
+    P.hold+=dt;P.grace=Math.max(0,P.grace-dt);
+    P.x=lerp(P.x,P.tx,1-Math.pow(0.001,dt));
+    P.y=lerp(P.y,P.ty,1-Math.pow(0.001,dt));
+    const mR=maxR();
+    P.r+=lerp(18,44,clamp(P.hold/5,0,1))*dt;           // growth accelerates
+    if(AC&&inflOsc)inflOsc.frequency.setTargetAtTime(70+(P.r/mR)*260,AC.currentTime,0.05);
+    const danger=clamp((P.r/mR-0.72)/0.28,0,1);
+    if(danger>0){                                       // haptic heartbeat speeds up
+      P.pulseT-=dt;
+      if(P.pulseT<=0){vibrate(12);P.pulseT=lerp(0.5,0.12,danger)}
+    }
+    if(P.r>=mR){loseIt();return}
+    for(const b of bubbles){
+      if(b.dead)continue;
+      const dx=b.x-P.x,dy=b.y-P.y,rr=b.r+P.r;
+      if(dx*dx+dy*dy<rr*rr){
+        if(b.color===P.color){
+          b.dead=true;P.combo++;P.pending+=10*P.combo;
+          P.r+=b.r*0.16;
+          burst(b.x,b.y,b.r,b.color,false);
+          blip(320*Math.pow(1.06,Math.min(P.combo,24)),0.08,0.14);
+          vibrate(8);
+        }else if(P.grace<=0){loseIt();return}
+      }
+    }
+  }
+  bubbles=bubbles.filter(b=>!b.dead);
+  // particles
+  for(const p of particles){p.t+=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=0.96;p.vy*=0.96}
+  particles=particles.filter(p=>p.t<p.life);
+  shake=Math.max(0,shake-dt*2.4);flash=Math.max(0,flash-dt*2);
+}
+function loseIt(){P.pending=0;P.combo=0;endHold(true)}
+function endRun(){
+  release();
+  phase='over';
+  document.getElementById('final-score').textContent=score;
+  const best=Math.max(score,+(localStorage.getItem('ob-best')||0));
+  localStorage.setItem('ob-best',best);
+  document.getElementById('best').textContent=best;
+  elOver.classList.remove('hidden');
+}
+
+/* ============ render ============ */
+let bg=null;
+function makeBg(){
+  bg=document.createElement('canvas');bg.width=W;bg.height=H;
+  const g=bg.getContext('2d');
+  const gr=g.createRadialGradient(W/2,H*0.72,0,W/2,H*0.72,Math.max(W,H)*0.95);
+  gr.addColorStop(0,'#0a2733');gr.addColorStop(0.55,'#062029');gr.addColorStop(1,'#03141c');
+  g.fillStyle=gr;g.fillRect(0,0,W,H);
+}
+addEventListener('resize',makeBg);makeBg();
+
+function drawBubble(x,y,r,color,alpha){
+  cx.globalAlpha=alpha;
+  cx.beginPath();cx.arc(x,y,r,0,Math.PI*2);
+  cx.fillStyle=color+'22';cx.fill();
+  cx.lineWidth=Math.max(1.5,r*0.08);
+  cx.strokeStyle=color;cx.stroke();
+  cx.beginPath();cx.arc(x-r*0.35,y-r*0.4,r*0.16,0,Math.PI*2);   // specular
+  cx.fillStyle='rgba(255,255,255,.55)';cx.fill();
+  cx.globalAlpha=1;
+}
+function render(){
+  let ox=0,oy=0;
+  if(shake>0&&!REDUCED){ox=(Math.random()*2-1)*shake*9;oy=(Math.random()*2-1)*shake*9}
+  cx.save();cx.translate(ox,oy);
+  cx.drawImage(bg,0,0);
+  for(const b of bubbles)drawBubble(b.x,b.y,b.r,COLORS[b.color],0.92);
+  for(const p of particles){
+    cx.globalAlpha=1-p.t/p.life;
+    cx.fillStyle=COLORS[p.color];
+    cx.beginPath();cx.arc(p.x,p.y,3,0,Math.PI*2);cx.fill();
+  }
+  cx.globalAlpha=1;
+  if(P.active){
+    const mR=maxR(),danger=clamp((P.r/mR-0.72)/0.28,0,1);
+    const wob=REDUCED?0:danger*Math.sin(elapsed*46)*P.r*0.05;
+    drawBubble(P.x,P.y,P.r+wob,COLORS[P.color],1);
+    // signature: the pressure ring — the burst limit, trembling as you approach it
+    cx.setLineDash([6,10]);
+    cx.lineWidth=1.5+danger*1.5;
+    cx.globalAlpha=0.28+danger*0.6;
+    cx.strokeStyle=danger>0.6?'#ffffff':COLORS[P.color];
+    const tremble=REDUCED?0:danger*Math.sin(elapsed*60)*4;
+    cx.beginPath();cx.arc(P.x,P.y,mR+tremble,0,Math.PI*2);cx.stroke();
+    cx.setLineDash([]);cx.globalAlpha=1;
+    // pending combo readout above the bubble
+    if(P.pending>0){
+      cx.font='700 20px ui-rounded,system-ui,sans-serif';
+      cx.textAlign='center';
+      cx.fillStyle='#dceef2';
+      cx.fillText('+'+P.pending,P.x,P.y-P.r-16);
+      cx.font='600 11px ui-rounded,system-ui,sans-serif';
+      cx.fillStyle='rgba(220,238,242,.6)';
+      cx.fillText('×'+P.combo+' combo',P.x,P.y-P.r-38);
+    }
+  }
+  if(flash>0){cx.globalAlpha=flash*0.35;cx.fillStyle='#fff';cx.fillRect(-20,-20,W+40,H+40);cx.globalAlpha=1}
+  cx.restore();
+}
+
+/* ============ loop ============ */
+let last=performance.now(),acc=0;
+function frame(now){
+  acc+=Math.min((now-last)/1000,0.1);last=now;
+  while(acc>=DT){update(DT);acc-=DT}
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ============ flow ============ */
+function start(){
+  audioInit();
+  reset();
+  phase='play';
+  elTitle.classList.add('hidden');
+  elOver.classList.add('hidden');
+}
+document.getElementById('start').addEventListener('click',start);
+document.getElementById('again').addEventListener('click',start);
+</script>
+</body>
+</html>
