@@ -1,5 +1,8 @@
 set shell := ["bash", "-uc"]
 
+# The build logic lives in package.json scripts so the project also works
+# without `just` installed (npm run check / dev / build).
+
 default:
     @just --list
 
@@ -7,26 +10,29 @@ default:
 setup:
     npm install
 
-# typecheck + bundle (the "am I done" gate)
+# typecheck + bundle + sim purity (the "am I done" gate)
 check:
-    npx tsc --noEmit
-    just build
-    @! grep -rnE 'Math\.random|Date\.now' src/sim/ || (echo "sim purity violation" && exit 1)
+    npm run check
 
-# dev server with rebuild-on-change
+# dev server with rebuild-on-request
 dev:
-    npx esbuild src/main.ts --bundle --outdir=dist --servedir=dist --serve=127.0.0.1:8000 &
-    cp -r public/* dist/ 2>/dev/null || true
-    wait
+    #!/usr/bin/env bash
+    set -eu
+    npm run dev
 
 # production build
 build:
-    rm -rf dist && mkdir -p dist
-    npx esbuild src/main.ts --bundle --minify --outdir=dist
-    cp -r public/* dist/
+    npm run build
 
 # deploy dist/ to gh-pages branch
 deploy: build
-    cd dist && git init -q && git add -A && git commit -qm "deploy $(date -u +%Y%m%dT%H%M%S)" \
-      && git push -f "$(git -C .. remote get-url origin)" HEAD:gh-pages
-    @echo "deployed to gh-pages"
+    #!/usr/bin/env bash
+    set -eu
+    origin="$(git remote get-url origin)"
+    cd dist
+    rm -rf .git
+    git init -q
+    git add -A
+    git commit -qm "deploy $(date -u +%Y%m%dT%H%M%S)"
+    git push -f "$origin" HEAD:gh-pages
+    echo "deployed to gh-pages"

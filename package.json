@@ -2,6 +2,13 @@
   "name": "overblown",
   "private": true,
   "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "purity": "! grep -rnE 'Math\\.random|Date\\.now' src/sim/ 2>/dev/null",
+    "build": "rm -rf dist && mkdir -p dist && esbuild src/main.ts --bundle --minify --outdir=dist && cp -r public/* dist/",
+    "check": "npm run typecheck && npm run build && npm run purity",
+    "dev": "mkdir -p dist && cp -r public/* dist/ && esbuild src/main.ts --bundle --outdir=dist --servedir=dist --serve=127.0.0.1:8000"
+  },
   "devDependencies": {
     "esbuild": "^0.23.0",
     "typescript": "^5.5.0"

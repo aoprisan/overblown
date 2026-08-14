@@ -32,6 +32,10 @@
     padding:32px;transition:opacity .35s ease;
   }
   .overlay.hidden{opacity:0;pointer-events:none}
+  /* .cta sets pointer-events:auto, which survives the parent's :none — without
+     this the hidden overlays' buttons stay hit-testable and swallow presses in
+     the middle of the play area. */
+  .overlay.hidden .cta{pointer-events:none}
   h1{
     font-size:clamp(44px,13vw,84px);font-weight:800;letter-spacing:-.03em;
     background:linear-gradient(115deg,var(--glacial),var(--amber) 55%,var(--orchid));
