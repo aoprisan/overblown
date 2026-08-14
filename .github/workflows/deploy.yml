@@ -1,0 +1,57 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Let a running deploy finish rather than cancelling it half-published.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # same gate as `just check`: typecheck + bundle + sim purity
+      - run: npm run check
+
+      - name: Verify the PWA shell made it into dist/
+        run: |
+          for f in index.html main.js manifest.webmanifest sw.js \
+                   icon-192.png icon-512.png icon-maskable-512.png apple-touch-icon.png; do
+            [ -s "dist/$f" ] || { echo "missing or empty: dist/$f"; exit 1; }
+          done
+          grep -q '__CACHE_VERSION__' dist/sw.js \
+            && { echo "sw.js cache version was not stamped"; exit 1; } || true
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

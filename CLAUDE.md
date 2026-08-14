@@ -45,7 +45,15 @@ bank multiplier curve) — extract them into `src/config.ts` verbatim first, tun
 - `just dev` — build + serve locally with watch
 - `just check` — typecheck + build (run before considering any task done)
 - `just build` — production bundle into dist/
-- `just deploy` — build + push dist/ to gh-pages branch
+- `just preview` — serve the production build locally
+- `just icons` — regenerate the PWA icon set into public/
+- `just deploy` — push main; GitHub Actions publishes dist/ to Pages
+
+Every recipe just calls the matching `npm run` script, so the project also
+works without `just` installed. Deploys are CI-only: pushing to `main` runs
+`.github/workflows/deploy.yml`, which gates on `npm run check` before
+publishing. The site is served from a subdirectory (`/overblown/`), so every
+asset path in `public/` must stay relative.
 
 ## Definition of done for any task
 
