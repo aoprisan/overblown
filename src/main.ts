@@ -4,6 +4,7 @@
 
 import * as C from './config.js';
 import { Audio } from './audio.js';
+import { Fx } from './fx.js';
 import { Haptics } from './haptics.js';
 import { Hud } from './hud.js';
 import { Input } from './input.js';
@@ -22,12 +23,17 @@ if (!(canvas instanceof HTMLCanvasElement)) throw new Error('missing #stage canv
 const renderer = new Renderer(canvas);
 const audio = new Audio();
 const haptics = new Haptics();
+const fx = new Fx();
 const input = new Input();
 const hud = new Hud();
 
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 renderer.reduced = motion.matches;
-motion.addEventListener('change', () => { renderer.reduced = motion.matches; });
+fx.reduced = motion.matches;
+motion.addEventListener('change', () => {
+  renderer.reduced = motion.matches;
+  fx.reduced = motion.matches;
+});
 
 let state: State | null = null;
 let running = false;
@@ -51,6 +57,7 @@ function startRun(): void {
   audio.resume();
   input.release();
   state = createState(daySeed(), view());
+  fx.reset();
   running = true;
   hud.startRun();
   hud.update(0, C.RUN_TIME);
@@ -63,6 +70,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 let last = performance.now();
+let drawn = last;
 let acc = 0;
 
 function frame(now: number): void {
@@ -80,6 +88,7 @@ function frame(now: number): void {
     step(s, input.sample(), C.DT);
     audio.handle(s.events);
     haptics.handle(s.events);
+    fx.handle(s.events, s.player);
 
     if (s.phase === 'over') {
       running = false;
@@ -94,7 +103,9 @@ function frame(now: number): void {
     audio.setInflate(s.player.active, s.player.active ? s.player.r / maxR(s.view) : 0);
     hud.update(s.score, s.timeLeft);
   }
-  renderer.draw(s);
+  fx.update(Math.min((now - drawn) / 1000, C.MAX_FRAME));
+  drawn = now;
+  renderer.draw(s, fx);
 }
 
 hud.showTitle();

@@ -4,9 +4,15 @@
 import * as C from './config.js';
 import type { SimEvent } from './sim/index.js';
 
+/** bank chord, as ratios above the root — a major triad, resolving upward */
+const BANK_CHORD = [1, 1.25, 1.5];
+
 export class Audio {
   private ac: AudioContext | null = null;
   private inflateOsc: OscillatorNode | null = null;
+  /** second layer an octave up, faded in with danger so the drone gains bite */
+  private inflateHarm: OscillatorNode | null = null;
+  private inflateHarmGain: GainNode | null = null;
   private inflateGain: GainNode | null = null;
   enabled = true;
 
@@ -29,9 +35,22 @@ export class Audio {
       gain.gain.value = 0;
       osc.connect(lp).connect(gain).connect(ac.destination);
       osc.start();
+
+      // harmonic layer: silent at rest, faded in as the bubble approaches the
+      // limit, so the drone thickens rather than just rising in pitch
+      const harm = ac.createOscillator();
+      const harmGain = ac.createGain();
+      harm.type = 'sawtooth';
+      harm.frequency.value = C.INFLATE_FREQ_BASE * 2;
+      harmGain.gain.value = 0;
+      harm.connect(harmGain).connect(lp);
+      harm.start();
+
       this.ac = ac;
       this.inflateOsc = osc;
       this.inflateGain = gain;
+      this.inflateHarm = harm;
+      this.inflateHarmGain = harmGain;
     } catch {
       this.ac = null;
     }
@@ -89,11 +108,18 @@ export class Audio {
       on ? C.INFLATE_ATTACK : C.INFLATE_RELEASE
     );
     if (on) {
-      this.inflateOsc.frequency.setTargetAtTime(
-        C.INFLATE_FREQ_BASE + frac * C.INFLATE_FREQ_RANGE,
-        ac.currentTime,
-        C.INFLATE_ATTACK
-      );
+      const f = C.INFLATE_FREQ_BASE + frac * C.INFLATE_FREQ_RANGE;
+      this.inflateOsc.frequency.setTargetAtTime(f, ac.currentTime, C.INFLATE_ATTACK);
+      if (this.inflateHarm && this.inflateHarmGain) {
+        this.inflateHarm.frequency.setTargetAtTime(f * 2, ac.currentTime, C.INFLATE_ATTACK);
+        // only audible past the danger threshold — it IS the warning
+        const bite = Math.max(0, (frac - C.DANGER_THRESHOLD) / (1 - C.DANGER_THRESHOLD));
+        this.inflateHarmGain.gain.setTargetAtTime(
+          bite * 0.05, ac.currentTime, C.INFLATE_ATTACK
+        );
+      }
+    } else if (this.inflateHarmGain) {
+      this.inflateHarmGain.gain.setTargetAtTime(0, ac.currentTime, C.INFLATE_RELEASE);
     }
   }
 
@@ -110,12 +136,17 @@ export class Audio {
         case 'pop':
           this.pop(true);
           break;
-        case 'bank':
-          this.blip(
-            C.BANK_FREQ_BASE + e.closeness * C.BANK_FREQ_RANGE,
-            C.BANK_DUR, C.BANK_VOL, 'triangle'
-          );
+        case 'bank': {
+          // a chord rather than a single note, widening with the multiplier —
+          // a big bank should sound like an event, not a louder small one
+          const root = C.BANK_FREQ_BASE + e.closeness * C.BANK_FREQ_RANGE;
+          const notes = 1 + Math.round(e.closeness * (BANK_CHORD.length - 1));
+          for (let i = 0; i < notes; i++) {
+            const ratio = BANK_CHORD[i] ?? 1;
+            this.blip(root * ratio, C.BANK_DUR, C.BANK_VOL / (1 + i * 0.6), 'triangle');
+          }
           break;
+        }
         default:
           break;
       }
